@@ -84,6 +84,31 @@
     if (['base', 'arbitrum', 'optimism', 'polygon', 'zksync era', 'blast', 'linea', 'scroll', 'mode', 'avalanche'].indexOf(c) >= 0) return { setup: 'about $2 of gas', weekly: 'under $1 of gas a week' };
     return { setup: 'a few dollars of gas', weekly: 'about $1 of gas a week' };
   }
+  function tvlLabel(p) {
+    var n = p.tvl_usd;
+    if (Math.abs(n) >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (Math.abs(n) >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+    if (Math.abs(n) >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
+    return '$' + Math.round(n);
+  }
+  function growthContext(p) {
+    var g = p.change_7d;
+    if (g === null || g === undefined) return p.name + ' has no recorded 7-day TVL change, so steady weekly activity is the signal that counts.';
+    if (g >= 10) return p.name + "'s TVL is up " + Math.abs(g).toFixed(1) + '% in 7 days, so keep the weekly action small rather than chasing the move.';
+    if (g <= -10) return p.name + "'s TVL is down " + Math.abs(g).toFixed(1) + '% in 7 days, so a small steady action matters more than size while TVL is falling.';
+    return p.name + "'s TVL is roughly flat over 7 days (" + (g >= 0 ? '+' : '') + g.toFixed(1) + '%), so steady weekly activity is the signal that counts.';
+  }
+  function ageContext(p) {
+    var age = p.age_days;
+    if (age === null || age === undefined) return p.name + "'s listing date is not recorded, so treat its age as unknown.";
+    if (age >= 365) return p.name + ' has run ' + (age / 365).toFixed(1) + ' years with no token recorded.';
+    return p.name + ' has run ' + age + ' days with no token recorded.';
+  }
+  function rankContext(rank) {
+    if (rank <= 10) return 'a top-10 rank draws more farmers, so set the exit trigger early';
+    if (rank <= 50) return 'a top-50 rank is visible, so plan the unwind before any announcement';
+    return 'an early-radar rank means less competition, so patience beats size';
+  }
   function actionFor(p, capital, chain) {
     var c = (p.category || '').toLowerCase();
     var name = p.name;
@@ -109,14 +134,16 @@
   }
   function weeklyFor(p) {
     var c = (p.category || '').toLowerCase();
-    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0) return 'Borrow a small amount against the supply, then repay it, so the wallet shows both sides of the market.';
-    if (c.indexOf('dex') >= 0 || c.indexOf('leveraged farm') >= 0 || c === 'farm' || c.indexOf('liquidity manager') >= 0) return 'Swap a small amount through the pool or add a little liquidity, so the wallet shows trading activity.';
-    if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0 || c.indexOf('interest rate') >= 0) return 'Open and close one small trade, so the wallet shows real usage rather than a single deposit.';
-    if (c.indexOf('prediction') >= 0) return 'Place one small market position, so the wallet stays an active trader.';
-    if (c.indexOf('governance') >= 0) return 'Vote on a proposal or comment on one, so the wallet shows governance activity.';
-    if (c.indexOf('bridge') >= 0) return 'Bridge a small amount and use it on the other side, so the wallet shows both legs of the trip.';
-    if (c.indexOf('payment') >= 0 || c.indexOf('card') >= 0) return 'Spend a small amount through the card, so the wallet shows real usage.';
-    return 'Make one qualifying action each week, such as a deposit, a swap, a vote or a claim.';
+    var base;
+    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0) base = 'Borrow a small amount against the supply, then repay it, so the wallet shows both sides of the market.';
+    else if (c.indexOf('dex') >= 0 || c.indexOf('leveraged farm') >= 0 || c === 'farm' || c.indexOf('liquidity manager') >= 0) base = 'Swap a small amount through the pool or add a little liquidity, so the wallet shows trading activity.';
+    else if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0 || c.indexOf('interest rate') >= 0) base = 'Open and close one small trade, so the wallet shows real usage rather than a single deposit.';
+    else if (c.indexOf('prediction') >= 0) base = 'Place one small market position, so the wallet stays an active trader.';
+    else if (c.indexOf('governance') >= 0) base = 'Vote on a proposal or comment on one, so the wallet shows governance activity.';
+    else if (c.indexOf('bridge') >= 0) base = 'Bridge a small amount and use it on the other side, so the wallet shows both legs of the trip.';
+    else if (c.indexOf('payment') >= 0 || c.indexOf('card') >= 0) base = 'Spend a small amount through the card, so the wallet shows real usage.';
+    else base = 'Make one qualifying action each week, such as a deposit, a swap, a vote or a claim.';
+    return base + ' ' + growthContext(p);
   }
   function stepText(step) {
     var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
@@ -126,16 +153,17 @@
   }
   function farmSteps(p) {
     var chain = chainOf(p);
+    var secondChain = p.chains && p.chains.length > 1 ? p.chains[1] : null;
     var capital = capitalFor(p);
     var hold = holdDaysFor(p.age_days);
     var gas = gasFor(chain);
     return [
-      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      { text: 'Use a fresh wallet for ' + p.name + ' that holds only the $' + capital + ' you plan to farm on ' + chain + ', and keep its seed phrase offline.' + (secondChain === null ? '' : ' If ' + chain + ' fees spike, ' + secondChain + ' is the fallback chain ' + p.name + ' also lists.'), cost: gas.setup + ' for the first transaction', time: '5 minutes' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and ' + gas.setup, time: '15 minutes to set up' },
       { text: weeklyFor(p), cost: gas.weekly, time: '10 minutes a week' },
-      { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot, and repeat the weekly action while you wait.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
-      { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-      { text: 'Write the wallet, the dates and every transaction in a farm log, and plan the exit before any token announcement so you unwind gradually.', cost: 'nothing but the log', time: '5 minutes' }
+      { text: 'Hold the ' + p.name + ' position for at least ' + hold + ' days so the activity is counted in more than one snapshot, and repeat the weekly action while you wait. ' + ageContext(p), cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
+      { text: 'Before you withdraw from ' + p.name + ', open its own points or rewards page and claim only from the link it publishes. ' + p.name + ' records no token yet, so any claim arriving by direct message or a lookalike site is a scam.', cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+      { text: 'Write the ' + p.name + ' wallet, the dates and every transaction in a farm log, note its board rank ' + p.rank + ' and ' + tvlLabel(p) + ' of TVL at entry, and plan the exit before any token announcement so you unwind gradually: ' + rankContext(p.rank) + '.', cost: 'nothing but the log', time: '5 minutes' }
     ].map(stepText);
   }
 
@@ -206,7 +234,7 @@
     var top = DATA.rows[0];
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
+        el('h1', { text: DATA.board_size + ' pre-token protocols, ranked by implied value' }),
         el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL that records no token. The early radar adds ' + DATA.early_size + ' more pre-token protocols below that floor, and the board covers the whole watchlist, ' + DATA.watchlist_size + ' of ' + DATA.watchlist_size + '. Implied value is the entry\u2019s own claim: what a launch could be worth if the protocol\u2019s record stayed as it is. It is not a prediction that a token will be issued.' }),
         el('p', { class: 'sub', text: 'Strongest so far: ' + (top ? top.name + ' at ' + fmtUsd(top.implied_value_usd) : 'n/a') + '. Select any row for its model breakdown and farm plan.' })
       ),
@@ -249,7 +277,7 @@
       el('div', { class: 'field' }, el('label', { for: 'sort', text: 'Sort' }), sortSelect),
       el('label', { class: 'check', for: 'watchlist' }, wl, 'Watchlist only'),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
-      el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
+      el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' of ' + DATA.live_size + ' live-token protocols' })
     );
   }
 
@@ -333,7 +361,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. Their market-cap / TVL ratios are what calibrate the board\u2019s category multiples. They are set aside from the pre-token ranking.' }),
+          el('caption', { text: 'Token live: the ' + DATA.live.length + ' largest of the ' + DATA.live_size + ' live-token protocols set aside, by market cap. These protocols already trade, so their market cap is a fact, not a model. Their market-cap / TVL ratios are what calibrate the board\u2019s category multiples. They are set aside from the pre-token ranking.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', class: 'num', text: 'TVL' }), el('th', { scope: 'col', class: 'num', text: '7d' }), el('th', { scope: 'col', class: 'num', text: 'Market cap' }), el('th', { scope: 'col', class: 'num', text: 'Mcap / TVL' }), el('th', { scope: 'col', text: 'Token' }))),
           tbody
         )

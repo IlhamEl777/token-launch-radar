@@ -333,7 +333,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       chain_multiplier: s.chainMult,
       age_days: s.age,
     },
-    farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, i + 1).map(stepText),
     on_watchlist: watchlist.has(s.p.slug),
   }));
 }
@@ -379,6 +379,38 @@ function gasFor(chain: string): { setup: string; weekly: string } {
   return { setup: 'a few dollars of gas', weekly: 'about $1 of gas a week' };
 }
 
+/** A TVL figure as the dashboard prints it, so the farm plan and the page agree. */
+function tvlLabel(p: SnapshotProtocol): string {
+  const n = p.tvl_usd;
+  if (Math.abs(n) >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (Math.abs(n) >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (Math.abs(n) >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** The protocol's 7-day TVL move in words, with the advice that follows from it. */
+function growthContext(p: SnapshotProtocol): string {
+  const g = p.change_7d;
+  if (g === null) return `${p.name} has no recorded 7-day TVL change, so steady weekly activity is the signal that counts.`;
+  if (g >= 10) return `${p.name}'s TVL is up ${Math.abs(g).toFixed(1)}% in 7 days, so keep the weekly action small rather than chasing the move.`;
+  if (g <= -10) return `${p.name}'s TVL is down ${Math.abs(g).toFixed(1)}% in 7 days, so a small steady action matters more than size while TVL is falling.`;
+  return `${p.name}'s TVL is roughly flat over 7 days (${g >= 0 ? '+' : ''}${g.toFixed(1)}%), so steady weekly activity is the signal that counts.`;
+}
+
+/** How long the protocol has run with no token recorded, in words. */
+function ageContext(p: SnapshotProtocol, age: number | null): string {
+  if (age === null) return `${p.name}'s listing date is not recorded, so treat its age as unknown.`;
+  if (age >= 365) return `${p.name} has run ${(age / 365).toFixed(1)} years with no token recorded.`;
+  return `${p.name} has run ${age} days with no token recorded.`;
+}
+
+/** The exit advice that follows from the protocol's board rank. */
+function rankContext(rank: number): string {
+  if (rank <= 10) return 'a top-10 rank draws more farmers, so set the exit trigger early';
+  if (rank <= 50) return 'a top-50 rank is visible, so plan the unwind before any announcement';
+  return 'an early-radar rank means less competition, so patience beats size';
+}
+
 /** The category's one action, in the words a farmer can follow. */
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
@@ -407,14 +439,16 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 /** The category's weekly qualifying action, so the wallet stays active without churning. */
 function weeklyFor(p: SnapshotProtocol): string {
   const c = (p.category ?? '').toLowerCase();
-  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'Borrow a small amount against the supply, then repay it, so the wallet shows both sides of the market.';
-  if (c.includes('dex') || c.includes('leveraged farm') || c === 'farm' || c.includes('liquidity manager')) return 'Swap a small amount through the pool or add a little liquidity, so the wallet shows trading activity.';
-  if (c.includes('perpetual') || c.includes('derivative') || c.includes('interest rate')) return 'Open and close one small trade, so the wallet shows real usage rather than a single deposit.';
-  if (c.includes('prediction')) return 'Place one small market position, so the wallet stays an active trader.';
-  if (c.includes('governance')) return 'Vote on a proposal or comment on one, so the wallet shows governance activity.';
-  if (c.includes('bridge')) return 'Bridge a small amount and use it on the other side, so the wallet shows both legs of the trip.';
-  if (c.includes('payment') || c.includes('card')) return 'Spend a small amount through the card, so the wallet shows real usage.';
-  return 'Make one qualifying action each week, such as a deposit, a swap, a vote or a claim.';
+  let base: string;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) base = 'Borrow a small amount against the supply, then repay it, so the wallet shows both sides of the market.';
+  else if (c.includes('dex') || c.includes('leveraged farm') || c === 'farm' || c.includes('liquidity manager')) base = 'Swap a small amount through the pool or add a little liquidity, so the wallet shows trading activity.';
+  else if (c.includes('perpetual') || c.includes('derivative') || c.includes('interest rate')) base = 'Open and close one small trade, so the wallet shows real usage rather than a single deposit.';
+  else if (c.includes('prediction')) base = 'Place one small market position, so the wallet stays an active trader.';
+  else if (c.includes('governance')) base = 'Vote on a proposal or comment on one, so the wallet shows governance activity.';
+  else if (c.includes('bridge')) base = 'Bridge a small amount and use it on the other side, so the wallet shows both legs of the trip.';
+  else if (c.includes('payment') || c.includes('card')) base = 'Spend a small amount through the card, so the wallet shows real usage.';
+  else base = 'Make one qualifying action each week, such as a deposit, a swap, a vote or a claim.';
+  return `${base} ${growthContext(p)}`;
 }
 
 /**
@@ -422,16 +456,17 @@ function weeklyFor(p: SnapshotProtocol): string {
  * from the protocol's own record (category, chains, TVL and age), never from a hand-written list
  * of names.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, rank: number): FarmStep[] {
   const chain = chainOf(p);
+  const secondChain = p.chains.length > 1 ? p.chains[1]! : null;
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const gas = gasFor(chain);
   const action = actionFor(p, capital, chain);
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
+      text: `Use a fresh wallet for ${p.name} that holds only the $${capital} you plan to farm on ${chain}, and keep its seed phrase offline.${secondChain === null ? '' : ` If ${chain} fees spike, ${secondChain} is the fallback chain ${p.name} also lists.`}`,
+      cost: `${gas.setup} for the first transaction`,
       time: '5 minutes',
     },
     {
@@ -445,17 +480,17 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot, and repeat the weekly action while you wait.`,
+      text: `Hold the ${p.name} position for at least ${hold} days so the activity is counted in more than one snapshot, and repeat the weekly action while you wait. ${ageContext(p, age)}`,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+      text: `Before you withdraw from ${p.name}, open its own points or rewards page and claim only from the link it publishes. ${p.name} records no token yet, so any claim arriving by direct message or a lookalike site is a scam.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log, and plan the exit before any token announcement so you unwind gradually.`,
+      text: `Write the ${p.name} wallet, the dates and every transaction in a farm log, note its board rank ${rank} and ${tvlLabel(p)} of TVL at entry, and plan the exit before any token announcement so you unwind gradually: ${rankContext(rank)}.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
@@ -506,6 +541,11 @@ export function radarRow(row: BoardRow & { on_watchlist: boolean }): RadarRow {
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: (BoardRow & { on_watchlist: boolean })[]; radar: RadarData } {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
+  // The full live-token set the board sets aside, counted before liveRows() slices it
+  // to the LIVE_ROWS the Live token view carries: live_size is the set, not the slice.
+  const liveSize = snapshot.protocols.filter(
+    (p) => !isPreToken(p) && p.category !== 'CEX' && p.mcap_usd !== null && p.mcap_usd > 0,
+  ).length;
   const { table } = categoryMultiples(snapshot, model);
   const watchlist = new Set(snapshot.watchlist);
   const early = board.filter((r) => !watchlist.has(r.slug)).length;
@@ -518,7 +558,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
-    live_size: live.length,
+    live_size: liveSize,
     total_implied_usd: board.reduce((sum, r) => sum + r.implied_value_usd, 0),
     category_multiples: table,
     rows: board.map(radarRow),

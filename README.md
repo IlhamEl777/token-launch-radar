@@ -50,11 +50,12 @@ Curator at $473.4M, Gauntlet at $304.6M. Total implied value across the board: $
 ## Farm plans
 
 Every row carries a 6-step farm plan derived from the protocol's own record (category,
-main chain, TVL, age): the action, what it costs, and how long it takes. Capital is
-sized by TVL ($50–$250), gas by chain (Ethereum is dear, L2s and Solana are cheap),
-the hold window by age (30–60 days), and the weekly action by category — supply and
-borrow for lenders, liquidity for DEXes, margin trades for perps, votes for governance,
-and so on.
+chains, TVL, 7-day growth, age and board rank): the action, what it costs, and how long
+it takes. Capital is sized by TVL ($50–$250), gas by chain (Ethereum is dear, L2s and
+Solana are cheap), the hold window by age (30–60 days), and the weekly action by
+category — supply and borrow for lenders, liquidity for DEXes, margin trades for perps,
+votes for governance, and so on — with the protocol's own growth, age, fallback chain
+and rank shaping the wallet, weekly, claim and exit steps.
 
 ## Run it
 
